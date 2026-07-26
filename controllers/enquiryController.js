@@ -24,7 +24,7 @@ const submitEnquiry = async (req, res, next) => {
       success: true,
       message: 'Thank you! Your enquiry has been submitted. We will contact you shortly.',
       data: {
-        id: enquiry._id,
+        id: enquiry.id,
         name: enquiry.name,
         email: enquiry.email,
         createdAt: enquiry.createdAt,
@@ -43,19 +43,13 @@ const getAllEnquiries = async (req, res, next) => {
     // Pagination
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 20;
-    const skip = (page - 1) * limit;
 
-    // Filters
-    const filter = {};
-    if (req.query.status) filter.status = req.query.status;
-    if (req.query.email) filter.email = { $regex: req.query.email, $options: 'i' };
-
-    const total = await Enquiry.countDocuments(filter);
-    const enquiries = await Enquiry.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('propertyId', 'title location.address');
+    const { total, enquiries } = await Enquiry.getAll({
+      page,
+      limit,
+      status: req.query.status,
+      email: req.query.email,
+    });
 
     res.status(200).json({
       success: true,
@@ -75,10 +69,7 @@ const getAllEnquiries = async (req, res, next) => {
 // ── @access Private (Admin)
 const getEnquiry = async (req, res, next) => {
   try {
-    const enquiry = await Enquiry.findById(req.params.id).populate(
-      'propertyId',
-      'title location.address price'
-    );
+    const enquiry = await Enquiry.getById(req.params.id);
 
     if (!enquiry) {
       return res.status(404).json({
@@ -103,11 +94,7 @@ const updateEnquiry = async (req, res, next) => {
   try {
     const { status, adminNotes } = req.body;
 
-    const enquiry = await Enquiry.findByIdAndUpdate(
-      req.params.id,
-      { status, adminNotes },
-      { new: true, runValidators: true }
-    );
+    const enquiry = await Enquiry.updateById(req.params.id, { status, adminNotes });
 
     if (!enquiry) {
       return res.status(404).json({
@@ -131,7 +118,7 @@ const updateEnquiry = async (req, res, next) => {
 // ── @access Private (Admin)
 const deleteEnquiry = async (req, res, next) => {
   try {
-    const enquiry = await Enquiry.findByIdAndDelete(req.params.id);
+    const enquiry = await Enquiry.deleteById(req.params.id);
 
     if (!enquiry) {
       return res.status(404).json({

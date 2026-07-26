@@ -3,21 +3,13 @@
 // ============================================
 
 const Property = require('../models/Property');
-const fs = require('fs');
-const path = require('path');
-const { getUploadDir } = require('../utils/uploadPath');
+const { uploadPropertyImage, cleanupPropertyImages } = require('../utils/storage');
 
-// ── Helper: Build image URL from filename ──
-const buildImageUrl = (req, filename) => {
-  return `${req.protocol}://${req.get('host')}/uploads/properties/${filename}`;
-};
-
-// ── Helper: Delete image file from disk ──
-const deleteImageFile = (filename) => {
-  const filePath = path.join(getUploadDir(), filename);
-  if (fs.existsSync(filePath)) {
-    fs.unlinkSync(filePath);
-  }
+// ── Helper: strip createdBy before returning to public endpoints ──
+const omitCreatedBy = (property) => {
+  if (!property) return property;
+  const { createdBy, ...rest } = property;
+  return rest;
 };
 
 // ── @desc   Get all properties (Public, with filters & pagination)
@@ -27,43 +19,20 @@ const getAllProperties = async (req, res, next) => {
   try {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 12;
-    const skip = (page - 1) * limit;
 
-    // Build filter object
-    const filter = { isActive: true };
-
-    if (req.query.category) filter.category = req.query.category;
-    if (req.query.listingType) filter.listingType = req.query.listingType;
-    if (req.query.status) filter.status = req.query.status;
-    if (req.query.isFeatured) filter.isFeatured = req.query.isFeatured === 'true';
-    if (req.query.city) {
-      filter['location.city'] = { $regex: req.query.city, $options: 'i' };
-    }
-
-    // Price range filter
-    if (req.query.minPrice || req.query.maxPrice) {
-      filter['price.amount'] = {};
-      if (req.query.minPrice) filter['price.amount'].$gte = Number(req.query.minPrice);
-      if (req.query.maxPrice) filter['price.amount'].$lte = Number(req.query.maxPrice);
-    }
-
-    // Text search
-    if (req.query.search) {
-      filter.$text = { $search: req.query.search };
-    }
-
-    // Sorting
-    let sort = { createdAt: -1 }; // Default: newest first
-    if (req.query.sort === 'price_asc') sort = { 'price.amount': 1 };
-    if (req.query.sort === 'price_desc') sort = { 'price.amount': -1 };
-    if (req.query.sort === 'popular') sort = { viewCount: -1 };
-
-    const total = await Property.countDocuments(filter);
-    const properties = await Property.find(filter)
-      .sort(sort)
-      .skip(skip)
-      .limit(limit)
-      .select('-createdBy'); // Don't expose who added property
+    const { total, properties } = await Property.getAllProperties({
+      page,
+      limit,
+      category: req.query.category,
+      listingType: req.query.listingType,
+      status: req.query.status,
+      isFeatured: req.query.isFeatured !== undefined ? req.query.isFeatured === 'true' : undefined,
+      city: req.query.city,
+      minPrice: req.query.minPrice,
+      maxPrice: req.query.maxPrice,
+      search: req.query.search,
+      sort: req.query.sort,
+    });
 
     res.status(200).json({
       success: true,
@@ -71,7 +40,7 @@ const getAllProperties = async (req, res, next) => {
       page,
       totalPages: Math.ceil(total / limit),
       count: properties.length,
-      data: properties,
+      data: properties.map(omitCreatedBy),
     });
   } catch (error) {
     next(error);
@@ -83,15 +52,12 @@ const getAllProperties = async (req, res, next) => {
 // ── @access Public
 const getFeaturedProperties = async (req, res, next) => {
   try {
-    const properties = await Property.find({ isActive: true, isFeatured: true })
-      .sort({ createdAt: -1 })
-      .limit(6)
-      .select('-createdBy');
+    const properties = await Property.getFeaturedProperties();
 
     res.status(200).json({
       success: true,
       count: properties.length,
-      data: properties,
+      data: properties.map(omitCreatedBy),
     });
   } catch (error) {
     next(error);
@@ -103,7 +69,7 @@ const getFeaturedProperties = async (req, res, next) => {
 // ── @access Public
 const getProperty = async (req, res, next) => {
   try {
-    const property = await Property.findById(req.params.id).select('-createdBy');
+    const property = await Property.getPropertyById(req.params.id);
 
     if (!property || !property.isActive) {
       return res.status(404).json({
@@ -113,11 +79,11 @@ const getProperty = async (req, res, next) => {
     }
 
     // Increment view count (fire and forget)
-    Property.findByIdAndUpdate(req.params.id, { $inc: { viewCount: 1 } }).exec();
+    Property.incrementViewCount(req.params.id);
 
     res.status(200).json({
       success: true,
-      data: property,
+      data: omitCreatedBy(property),
     });
   } catch (error) {
     next(error);
@@ -128,6 +94,8 @@ const getProperty = async (req, res, next) => {
 // ── @route  POST /api/properties
 // ── @access Private (Admin)
 const createProperty = async (req, res, next) => {
+  const uploadedFilenames = [];
+
   try {
     // Parse JSON fields that may be sent as strings from FormData
     let {
@@ -149,32 +117,32 @@ const createProperty = async (req, res, next) => {
     if (typeof features === 'string') features = JSON.parse(features);
     if (typeof amenities === 'string') amenities = JSON.parse(amenities);
 
-    // Process uploaded images
+    // Upload images to Supabase Storage
     const images = [];
     if (req.files && req.files.length > 0) {
-      req.files.forEach((file, index) => {
-        images.push({
-          filename: file.filename,
-          url: buildImageUrl(req, file.filename),
-          isPrimary: index === 0, // First image is primary
-        });
-      });
+      for (let index = 0; index < req.files.length; index++) {
+        const uploaded = await uploadPropertyImage(req.files[index]);
+        uploadedFilenames.push(uploaded.filename);
+        images.push({ filename: uploaded.filename, url: uploaded.url, isPrimary: index === 0 });
+      }
     }
 
-    const property = await Property.create({
-      title,
-      description,
-      location,
-      price,
-      features,
-      images,
-      category,
-      listingType,
-      status,
-      amenities: amenities || [],
-      isFeatured: isFeatured === 'true' || isFeatured === true,
-      createdBy: req.admin._id,
-    });
+    const property = await Property.createProperty(
+      {
+        title,
+        description,
+        location,
+        price,
+        features: features || {},
+        category,
+        listingType,
+        status,
+        amenities: amenities || [],
+        isFeatured: isFeatured === 'true' || isFeatured === true,
+        createdBy: req.admin.id,
+      },
+      images
+    );
 
     res.status(201).json({
       success: true,
@@ -182,10 +150,8 @@ const createProperty = async (req, res, next) => {
       data: property,
     });
   } catch (error) {
-    // If property creation fails, delete uploaded files
-    if (req.files) {
-      req.files.forEach((file) => deleteImageFile(file.filename));
-    }
+    // If property creation fails, delete any images already uploaded
+    await cleanupPropertyImages(uploadedFilenames);
     next(error);
   }
 };
@@ -194,66 +160,50 @@ const createProperty = async (req, res, next) => {
 // ── @route  PUT /api/properties/:id
 // ── @access Private (Admin)
 const updateProperty = async (req, res, next) => {
-  try {
-    const property = await Property.findById(req.params.id);
+  const uploadedFilenames = [];
 
-    if (!property) {
-      // Clean up any uploaded files
-      if (req.files) req.files.forEach((f) => deleteImageFile(f.filename));
+  try {
+    const existing = await Property.getPropertyById(req.params.id);
+
+    if (!existing) {
       return res.status(404).json({ success: false, message: 'Property not found.' });
     }
 
     // Parse nested JSON fields if needed
-    let { location, price, features, amenities, isFeatured, ...rest } = req.body;
+    let { location, price, features, amenities, isFeatured, removeImages, ...rest } = req.body;
     if (typeof location === 'string') location = JSON.parse(location);
     if (typeof price === 'string') price = JSON.parse(price);
     if (typeof features === 'string') features = JSON.parse(features);
     if (typeof amenities === 'string') amenities = JSON.parse(amenities);
+    if (typeof removeImages === 'string') removeImages = JSON.parse(removeImages);
 
-    // Handle new images
-    let images = [...property.images];
+    const removeFilenames = Array.isArray(removeImages) ? removeImages : [];
 
-    // Remove specific images if requested
-    if (req.body.removeImages) {
-      let toRemove = req.body.removeImages;
-      if (typeof toRemove === 'string') toRemove = JSON.parse(toRemove);
-      toRemove.forEach((filename) => {
-        deleteImageFile(filename);
-        images = images.filter((img) => img.filename !== filename);
-      });
-    }
-
-    // Add new images
+    // Upload any new images
+    const newImages = [];
     if (req.files && req.files.length > 0) {
-      req.files.forEach((file) => {
-        images.push({
-          filename: file.filename,
-          url: buildImageUrl(req, file.filename),
-          isPrimary: false,
-        });
-      });
-      // Ensure at least one is primary
-      if (images.length > 0 && !images.some((img) => img.isPrimary)) {
-        images[0].isPrimary = true;
+      for (const file of req.files) {
+        const uploaded = await uploadPropertyImage(file);
+        uploadedFilenames.push(uploaded.filename);
+        newImages.push(uploaded);
       }
     }
 
-    // Build update object
-    const updateData = {
+    const patch = {
       ...rest,
       ...(location && { location }),
       ...(price && { price }),
       ...(features && { features }),
       ...(amenities !== undefined && { amenities }),
-      images,
-      isFeatured: isFeatured === 'true' || isFeatured === true,
+      ...(isFeatured !== undefined && { isFeatured: isFeatured === 'true' || isFeatured === true }),
     };
 
-    const updatedProperty = await Property.findByIdAndUpdate(
-      req.params.id,
-      updateData,
-      { new: true, runValidators: true }
-    );
+    await Property.updateProperty(req.params.id, patch, { removeFilenames, newImages });
+
+    // Only remove from Storage once the DB update has committed successfully
+    await cleanupPropertyImages(removeFilenames);
+
+    const updatedProperty = await Property.getPropertyById(req.params.id);
 
     res.status(200).json({
       success: true,
@@ -261,7 +211,7 @@ const updateProperty = async (req, res, next) => {
       data: updatedProperty,
     });
   } catch (error) {
-    if (req.files) req.files.forEach((f) => deleteImageFile(f.filename));
+    await cleanupPropertyImages(uploadedFilenames);
     next(error);
   }
 };
@@ -271,16 +221,16 @@ const updateProperty = async (req, res, next) => {
 // ── @access Private (Admin)
 const deleteProperty = async (req, res, next) => {
   try {
-    const property = await Property.findById(req.params.id);
+    const property = await Property.getPropertyById(req.params.id);
 
     if (!property) {
       return res.status(404).json({ success: false, message: 'Property not found.' });
     }
 
-    // Delete all associated images from disk
-    property.images.forEach((img) => deleteImageFile(img.filename));
+    await Property.deletePropertyById(req.params.id);
 
-    await Property.findByIdAndDelete(req.params.id);
+    // Delete all associated images from Supabase Storage
+    await cleanupPropertyImages(property.images.map((img) => img.filename));
 
     res.status(200).json({
       success: true,
@@ -296,18 +246,15 @@ const deleteProperty = async (req, res, next) => {
 // ── @access Private (Admin)
 const togglePropertyStatus = async (req, res, next) => {
   try {
-    const property = await Property.findById(req.params.id);
-    if (!property) {
+    const result = await Property.toggleActive(req.params.id);
+    if (!result) {
       return res.status(404).json({ success: false, message: 'Property not found.' });
     }
 
-    property.isActive = !property.isActive;
-    await property.save();
-
     res.status(200).json({
       success: true,
-      message: `Property ${property.isActive ? 'activated' : 'deactivated'} successfully.`,
-      data: { isActive: property.isActive },
+      message: `Property ${result.isActive ? 'activated' : 'deactivated'} successfully.`,
+      data: { isActive: result.isActive },
     });
   } catch (error) {
     next(error);

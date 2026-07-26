@@ -1,81 +1,126 @@
 // ============================================
-// models/Enquiry.js — User Enquiry Schema
+// models/Enquiry.js — Enquiry data access (PostgreSQL / Supabase)
+//
+// getAll/getById LEFT JOIN properties to reproduce the old
+// `.populate('propertyId', 'title location.address[, price]')` behavior —
+// propertyId becomes the populated { id, title, location, [price] } object
+// when a matching property exists, or null otherwise.
 // ============================================
 
-const mongoose = require('mongoose');
+const { pool } = require('../config/db');
 
-const enquirySchema = new mongoose.Schema(
-  {
-    name: {
-      type: String,
-      required: [true, 'Name is required'],
-      trim: true,
-      minlength: [2, 'Name must be at least 2 characters'],
-      maxlength: [100, 'Name cannot exceed 100 characters'],
-    },
+const BASE_SELECT = `
+  e.id, e.name, e.email, e.phone, e.message,
+  e.property_id, e.property_title,
+  e.status, e.admin_notes, e.created_at, e.updated_at
+`;
 
-    email: {
-      type: String,
-      required: [true, 'Email is required'],
-      trim: true,
-      lowercase: true,
-      match: [
-        /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/,
-        'Please enter a valid email address',
-      ],
-    },
+const mapRow = (row, { withPrice } = {}) => {
+  const result = {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    phone: row.phone,
+    message: row.message,
+    propertyTitle: row.property_title,
+    status: row.status,
+    adminNotes: row.admin_notes,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 
-    phone: {
-      type: String,
-      required: [true, 'Phone number is required'],
-      trim: true,
-      match: [
-        /^[+]?[\d\s\-()]{7,15}$/,
-        'Please enter a valid phone number',
-      ],
-    },
-
-    message: {
-      type: String,
-      required: [true, 'Message is required'],
-      trim: true,
-      minlength: [10, 'Message must be at least 10 characters'],
-      maxlength: [1000, 'Message cannot exceed 1000 characters'],
-    },
-
-    // Optional: which property they're enquiring about
-    propertyId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Property',
-      default: null,
-    },
-
-    propertyTitle: {
-      type: String,
-      default: null,
-    },
-
-    // Admin can mark enquiry status
-    status: {
-      type: String,
-      enum: ['new', 'contacted', 'closed'],
-      default: 'new',
-    },
-
-    // Admin notes
-    adminNotes: {
-      type: String,
-      default: '',
-    },
-  },
-  {
-    timestamps: true, // Adds createdAt and updatedAt automatically
+  if (row.property_id) {
+    result.propertyId = {
+      id: row.property_id,
+      title: row.p_title,
+      location: { address: row.p_address },
+    };
+    if (withPrice) {
+      result.propertyId.price = {
+        amount: row.p_price_amount === null || row.p_price_amount === undefined
+          ? undefined
+          : Number(row.p_price_amount),
+      };
+    }
+  } else {
+    result.propertyId = null;
   }
-);
 
-// Index for faster queries
-enquirySchema.index({ email: 1 });
-enquirySchema.index({ status: 1 });
-enquirySchema.index({ createdAt: -1 });
+  return result;
+};
 
-module.exports = mongoose.model('Enquiry', enquirySchema);
+const create = async ({ name, email, phone, message, propertyId, propertyTitle }) => {
+  const { rows } = await pool.query(
+    `insert into enquiries (name, email, phone, message, property_id, property_title)
+     values ($1, $2, $3, $4, $5, $6)
+     returning id, name, email, created_at AS "createdAt"`,
+    [name, email, phone, message, propertyId || null, propertyTitle || null]
+  );
+  return rows[0];
+};
+
+const getAll = async ({ page = 1, limit = 20, status, email }) => {
+  const conditions = [];
+  const params = [];
+  let i = 1;
+
+  if (status) {
+    conditions.push(`e.status = $${i++}`);
+    params.push(status);
+  }
+  if (email) {
+    conditions.push(`e.email ilike $${i++}`);
+    params.push(`%${email}%`);
+  }
+  const whereClause = conditions.length ? `where ${conditions.join(' and ')}` : '';
+
+  const { rows: countRows } = await pool.query(
+    `select count(*)::int as total from enquiries e ${whereClause}`,
+    params
+  );
+  const total = countRows[0].total;
+
+  const offset = (page - 1) * limit;
+  const dataParams = [...params, limit, offset];
+  const { rows } = await pool.query(
+    `select ${BASE_SELECT}, p.title as p_title, p.address as p_address
+     from enquiries e
+     left join properties p on p.id = e.property_id
+     ${whereClause}
+     order by e.created_at desc
+     limit $${i++} offset $${i++}`,
+    dataParams
+  );
+
+  return { total, enquiries: rows.map((r) => mapRow(r, { withPrice: false })) };
+};
+
+const getById = async (id) => {
+  const { rows } = await pool.query(
+    `select ${BASE_SELECT}, p.title as p_title, p.address as p_address, p.price_amount as p_price_amount
+     from enquiries e
+     left join properties p on p.id = e.property_id
+     where e.id = $1`,
+    [id]
+  );
+  return rows[0] ? mapRow(rows[0], { withPrice: true }) : null;
+};
+
+const updateById = async (id, { status, adminNotes }) => {
+  const { rows } = await pool.query(
+    `update enquiries
+     set status = coalesce($1, status), admin_notes = coalesce($2, admin_notes)
+     where id = $3
+     returning id`,
+    [status ?? null, adminNotes ?? null, id]
+  );
+  if (!rows[0]) return null;
+  return getById(id);
+};
+
+const deleteById = async (id) => {
+  const { rows } = await pool.query(`delete from enquiries where id = $1 returning id`, [id]);
+  return rows[0] || null;
+};
+
+module.exports = { create, getAll, getById, updateById, deleteById };

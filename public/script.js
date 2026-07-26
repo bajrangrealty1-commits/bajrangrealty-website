@@ -116,7 +116,6 @@ contactForm?.addEventListener('submit', async (e) => {
     }
 
   } catch (err) {
-    console.log(err);
     showToast("Server not reachable", "error");
   }
 });
@@ -149,6 +148,4 @@ function bindFavorites() {
 window.addEventListener('load', () => {
   revealOnScroll();
   bindFavorites();
-
-  console.log("🏠 Bajrang Realty Loaded");
 });

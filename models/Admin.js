@@ -1,71 +1,62 @@
 // ============================================
-// models/Admin.js — Admin User Schema
+// models/Admin.js — Admin data access (PostgreSQL / Supabase)
 // ============================================
 
-const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { pool } = require('../config/db');
 
-const adminSchema = new mongoose.Schema(
-  {
-    name: {
-      type: String,
-      required: [true, 'Name is required'],
-      trim: true,
-    },
+const PUBLIC_COLUMNS = `
+  id, name, email, role,
+  is_active AS "isActive",
+  last_login AS "lastLogin",
+  created_at AS "createdAt",
+  updated_at AS "updatedAt"
+`;
 
-    email: {
-      type: String,
-      required: [true, 'Email is required'],
-      unique: true,
-      lowercase: true,
-      trim: true,
-      match: [
-        /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/,
-        'Please enter a valid email',
-      ],
-    },
-
-    password: {
-      type: String,
-      required: [true, 'Password is required'],
-      minlength: [6, 'Password must be at least 6 characters'],
-      select: false, // Never return password in queries by default
-    },
-
-    role: {
-      type: String,
-      enum: ['admin', 'superadmin'],
-      default: 'admin',
-    },
-
-    isActive: {
-      type: Boolean,
-      default: true,
-    },
-
-    lastLogin: {
-      type: Date,
-      default: null,
-    },
-  },
-  {
-    timestamps: true,
-  }
-);
-
-// ── Hash password before saving ──
-adminSchema.pre('save', async function (next) {
-  // Only hash if password was modified
-  if (!this.isModified('password')) return next();
-
-  const salt = await bcrypt.genSalt(12);
-  this.password = await bcrypt.hash(this.password, salt);
-  next();
-});
-
-// ── Instance method: compare password ──
-adminSchema.methods.comparePassword = async function (candidatePassword) {
-  return await bcrypt.compare(candidatePassword, this.password);
+// ── Find an admin by email (used for login) ──
+const findByEmail = async (email, { withPassword = false } = {}) => {
+  const columns = withPassword ? `${PUBLIC_COLUMNS}, password` : PUBLIC_COLUMNS;
+  const { rows } = await pool.query(`select ${columns} from admins where email = $1`, [email]);
+  return rows[0] || null;
 };
 
-module.exports = mongoose.model('Admin', adminSchema);
+// ── Find an admin by id (used by auth middleware / getMe / changePassword) ──
+const findById = async (id, { withPassword = false } = {}) => {
+  const columns = withPassword ? `${PUBLIC_COLUMNS}, password` : PUBLIC_COLUMNS;
+  const { rows } = await pool.query(`select ${columns} from admins where id = $1`, [id]);
+  return rows[0] || null;
+};
+
+// ── Create a new admin (used by utils/seedAdmin.js) ──
+const create = async ({ name, email, password, role = 'admin' }) => {
+  const hashed = await bcrypt.hash(password, 12);
+  const { rows } = await pool.query(
+    `insert into admins (name, email, password, role)
+     values ($1, $2, $3, $4)
+     returning ${PUBLIC_COLUMNS}`,
+    [name, email, hashed, role]
+  );
+  return rows[0];
+};
+
+const updateLastLogin = async (id) => {
+  await pool.query(`update admins set last_login = now() where id = $1`, [id]);
+};
+
+const updatePassword = async (id, newPassword) => {
+  const hashed = await bcrypt.hash(newPassword, 12);
+  await pool.query(`update admins set password = $1 where id = $2`, [hashed, id]);
+};
+
+const comparePassword = async (candidatePassword, hashedPassword) => {
+  return bcrypt.compare(candidatePassword, hashedPassword);
+};
+
+module.exports = {
+  findByEmail,
+  findById,
+  create,
+  updateLastLogin,
+  updatePassword,
+  comparePassword,
+};

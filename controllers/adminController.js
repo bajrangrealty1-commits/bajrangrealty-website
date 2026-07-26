@@ -14,14 +14,14 @@ const generateToken = (id) => {
 
 // ── Helper: Send token response ──
 const sendTokenResponse = (res, statusCode, admin, message) => {
-  const token = generateToken(admin._id);
+  const token = generateToken(admin.id);
 
   res.status(statusCode).json({
     success: true,
     message,
     token,
     admin: {
-      id: admin._id,
+      id: admin.id,
       name: admin.name,
       email: admin.email,
       role: admin.role,
@@ -44,8 +44,8 @@ const login = async (req, res, next) => {
       });
     }
 
-    // Find admin (include password field since it's select: false in schema)
-    const admin = await Admin.findOne({ email }).select('+password');
+    // Find admin (includes password hash for comparison)
+    const admin = await Admin.findByEmail(email, { withPassword: true });
 
     if (!admin) {
       return res.status(401).json({
@@ -55,7 +55,7 @@ const login = async (req, res, next) => {
     }
 
     // Check password
-    const isMatch = await admin.comparePassword(password);
+    const isMatch = await Admin.comparePassword(password, admin.password);
     if (!isMatch) {
       return res.status(401).json({
         success: false,
@@ -64,8 +64,7 @@ const login = async (req, res, next) => {
     }
 
     // Update last login
-    admin.lastLogin = new Date();
-    await admin.save({ validateBeforeSave: false });
+    await Admin.updateLastLogin(admin.id);
 
     sendTokenResponse(res, 200, admin, 'Login successful.');
   } catch (error) {
@@ -78,7 +77,7 @@ const login = async (req, res, next) => {
 // ── @access Private (Admin)
 const getMe = async (req, res, next) => {
   try {
-    const admin = await Admin.findById(req.admin._id);
+    const admin = await Admin.findById(req.admin.id);
 
     res.status(200).json({
       success: true,
@@ -110,8 +109,8 @@ const changePassword = async (req, res, next) => {
       });
     }
 
-    const admin = await Admin.findById(req.admin._id).select('+password');
-    const isMatch = await admin.comparePassword(currentPassword);
+    const admin = await Admin.findById(req.admin.id, { withPassword: true });
+    const isMatch = await Admin.comparePassword(currentPassword, admin.password);
 
     if (!isMatch) {
       return res.status(401).json({
@@ -120,10 +119,10 @@ const changePassword = async (req, res, next) => {
       });
     }
 
-    admin.password = newPassword;
-    await admin.save();
+    await Admin.updatePassword(admin.id, newPassword);
+    const updatedAdmin = await Admin.findById(admin.id);
 
-    sendTokenResponse(res, 200, admin, 'Password changed successfully.');
+    sendTokenResponse(res, 200, updatedAdmin, 'Password changed successfully.');
   } catch (error) {
     next(error);
   }

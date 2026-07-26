@@ -5,20 +5,21 @@
 
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 const path = require('path');
 require('dotenv').config();
 
-const connectDB = require('./config/db');
+const { connectDB } = require('./config/db');
 const errorHandler = require('./middleware/errorHandler');
-const { getUploadDir } = require('./utils/uploadPath');
 
 // ── Route Imports ──
 const enquiryRoutes = require('./routes/enquiryRoutes');
 const propertyRoutes = require('./routes/propertyRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 
-// ── Connect to MongoDB ──
-connectDB();
+// ── Connect to Supabase PostgreSQL ──
+connectDB().catch((err) => console.error('❌ connectDB() rejected:', err.message));
 
 // ── Initialize Express App ──
 const app = express();
@@ -28,6 +29,29 @@ const app = express();
 app.set('trust proxy', 1);
 
 // ── Global Middlewares ──
+
+// Security headers. CSP and COEP are disabled: the site loads Google Fonts
+// from a different origin and uses inline style attributes, and Helmet's
+// default policies for those two would block/alter that — everything else
+// (HSTS, X-Frame-Options, X-Content-Type-Options, etc.) stays on.
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+  })
+);
+
+// Rate limit the whole API — generous enough for normal use, enough to
+// blunt basic abuse/DoS attempts. Note: on Vercel this counter lives in a
+// single function instance's memory, so it's a per-instance limit, not a
+// globally coordinated one (would need a shared store like Redis for that).
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use('/api', apiLimiter);
 
 // CORS — Allow requests from your frontend
 app.use(
@@ -52,10 +76,6 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // is now served from this same app so the whole site lives on one origin.
 app.use(express.static(path.join(__dirname, 'public')));
 
-// ── Serve Uploaded Images Statically ──
-// Images accessible at: /uploads/properties/filename.jpg
-app.use('/uploads', express.static(path.resolve(getUploadDir(), '..')));
-
 // ── API Routes ──
 app.use('/api/enquiries', enquiryRoutes);
 app.use('/api/properties', propertyRoutes);
@@ -73,7 +93,6 @@ app.get('/api/health', (req, res) => {
       enquiries: '/api/enquiries',
       properties: '/api/properties',
       admin: '/api/admin',
-      uploads: '/uploads/properties/<filename>',
     },
   });
 });

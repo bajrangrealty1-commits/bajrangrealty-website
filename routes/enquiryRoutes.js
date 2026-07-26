@@ -3,6 +3,7 @@
 // ============================================
 
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const { body } = require('express-validator');
 
@@ -16,6 +17,15 @@ const {
 
 const { protect } = require('../middleware/auth');
 const validate = require('../middleware/validate');
+
+// ── Spam protection on the public contact form ──
+const enquiryLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many enquiries submitted. Please try again later.' },
+});
 
 // ── Validation rules for submitting enquiry ──
 const enquiryValidation = [
@@ -42,7 +52,7 @@ const enquiryValidation = [
 ];
 
 // ── Public Routes ──
-router.post('/', enquiryValidation, validate, submitEnquiry);
+router.post('/', enquiryLimiter, enquiryValidation, validate, submitEnquiry);
 
 // ── Private Routes (Admin only) ──
 router.get('/', protect, getAllEnquiries);

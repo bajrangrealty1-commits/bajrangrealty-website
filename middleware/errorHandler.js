@@ -6,23 +6,29 @@ const errorHandler = (err, req, res, next) => {
   let statusCode = err.statusCode || 500;
   let message = err.message || 'Internal Server Error';
 
-  // ── Mongoose Duplicate Key Error (e.g. duplicate email) ──
-  if (err.code === 11000) {
-    const field = Object.keys(err.keyValue)[0];
+  // ── PostgreSQL Unique Violation (e.g. duplicate admin email) ──
+  if (err.code === '23505') {
+    const match = /Key \(([^)]+)\)=/.exec(err.detail || '');
+    const field = match ? match[1] : 'Field';
     message = `${field.charAt(0).toUpperCase() + field.slice(1)} already exists.`;
     statusCode = 400;
   }
 
-  // ── Mongoose Validation Error ──
-  if (err.name === 'ValidationError') {
-    const errors = Object.values(err.errors).map((e) => e.message);
-    message = errors.join('. ');
+  // ── PostgreSQL Check / Not-Null Violation (validation-equivalent) ──
+  if (err.code === '23514' || err.code === '23502') {
+    message = 'Validation failed. Please check your input.';
     statusCode = 400;
   }
 
-  // ── Mongoose Cast Error (invalid ObjectId) ──
-  if (err.name === 'CastError') {
-    message = `Invalid ${err.path}: ${err.value}. Resource not found.`;
+  // ── PostgreSQL Foreign Key Violation ──
+  if (err.code === '23503') {
+    message = 'Related resource not found.';
+    statusCode = 400;
+  }
+
+  // ── PostgreSQL Invalid Input (e.g. malformed id) ──
+  if (err.code === '22P02') {
+    message = 'Invalid ID: Resource not found.';
     statusCode = 404;
   }
 
@@ -48,9 +54,13 @@ const errorHandler = (err, req, res, next) => {
     statusCode = 400;
   }
 
-  // ── Log in development ──
+  // ── Always log server-side (message only — safe for production logs) ──
+  // The full error, including stack trace, is only ever logged in
+  // development and is never sent in the HTTP response outside of it.
   if (process.env.NODE_ENV === 'development') {
     console.error('❌ Error:', err);
+  } else {
+    console.error(`❌ Error [${statusCode}]: ${err.message}`);
   }
 
   res.status(statusCode).json({

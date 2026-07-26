@@ -1,6 +1,6 @@
 # 🏠 Bajrang Realty — Backend API
 
-A complete, production-ready Node.js + Express + MongoDB backend for the Bajrang Realty real estate website.
+A complete, production-ready Node.js + Express + Supabase (PostgreSQL) backend for the Bajrang Realty real estate website.
 
 ---
 
@@ -13,7 +13,8 @@ bajrang-realty-backend/
 │   └── index.js               # Vercel serverless entry point (wraps server.js)
 │
 ├── config/
-│   └── db.js                  # MongoDB connection
+│   ├── db.js                  # PostgreSQL (Supabase) connection pool
+│   └── supabase.js            # Supabase client (Storage only)
 │
 ├── controllers/
 │   ├── adminController.js     # Admin login, profile, password
@@ -23,26 +24,26 @@ bajrang-realty-backend/
 ├── middleware/
 │   ├── auth.js                # JWT authentication guard
 │   ├── errorHandler.js        # Global error handler
-│   ├── upload.js              # Multer image upload config
+│   ├── upload.js              # Multer image upload config (memory storage)
 │   └── validate.js            # express-validator helper
 │
 ├── models/
-│   ├── Admin.js               # Admin user schema
-│   ├── Enquiry.js             # Contact enquiry schema
-│   └── Property.js            # Property listing schema
+│   ├── Admin.js               # Admin data access
+│   ├── Enquiry.js             # Enquiry data access
+│   └── Property.js            # Property (+ images) data access
 │
 ├── routes/
 │   ├── adminRoutes.js         # /api/admin/*
 │   ├── enquiryRoutes.js       # /api/enquiries/*
 │   └── propertyRoutes.js      # /api/properties/*
 │
-├── uploads/
-│   └── properties/            # Uploaded property images stored here
+├── supabase/
+│   └── migrations/            # SQL migration(s) — run against your Supabase project
 │
 ├── utils/
 │   ├── seedAdmin.js           # Script to create the first admin user
 │   ├── seedProperties.js      # Script to seed sample properties
-│   └── uploadPath.js          # Resolves the upload directory (Vercel /tmp fallback)
+│   └── storage.js             # Supabase Storage upload/delete helpers
 │
 ├── .env                       # Your environment variables (DO NOT COMMIT)
 ├── .env.example               # Template for .env
@@ -59,9 +60,8 @@ bajrang-realty-backend/
 ### Step 1 — Prerequisites
 
 Make sure you have installed:
-- [Node.js](https://nodejs.org/) v16 or higher
-- [MongoDB](https://www.mongodb.com/try/download/community) running locally  
-  *(or use [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) for cloud)*
+- [Node.js](https://nodejs.org/) v18 or higher
+- A [Supabase](https://supabase.com/) project (free tier is fine)
 
 ---
 
@@ -79,36 +79,57 @@ cd bajrang-realty-backend
 npm install
 ```
 
-This installs: `express`, `mongoose`, `jsonwebtoken`, `bcryptjs`, `multer`, `cors`, `dotenv`, `express-validator`, and `nodemon`.
+This installs: `express`, `pg`, `@supabase/supabase-js`, `jsonwebtoken`, `bcryptjs`, `multer`, `cors`, `dotenv`, `express-validator`, and `nodemon`.
 
 ---
 
-### Step 4 — Configure Environment Variables
+### Step 4 — Run the SQL Migration
+
+In your Supabase project, open **SQL Editor** and paste/run the contents of
+[`supabase/migrations/20260726151500_init_postgres_schema.sql`](supabase/migrations/20260726151500_init_postgres_schema.sql) —
+or run it from your machine:
+
+```bash
+psql "$DIRECT_URL" -f supabase/migrations/20260726151500_init_postgres_schema.sql
+```
+
+This creates the `admins`, `properties`, `property_images`, and `enquiries`
+tables (with indexes, foreign keys, constraints, and RLS enabled), and
+creates the `property-images` Storage bucket.
+
+---
+
+### Step 5 — Configure Environment Variables
 
 ```bash
 cp .env.example .env
 ```
 
-Open `.env` and update these values:
+Open `.env` and fill in your Supabase project's values (**Settings → Database**
+for the two connection strings, **Settings → API** for the URL/service role key):
 
 ```env
 PORT=5000
-MONGO_URI=mongodb://localhost:27017/bajrang_realty
+DATABASE_URL=postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres?pgbouncer=true
+DIRECT_URL=postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
+SUPABASE_URL=https://<project-ref>.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+SUPABASE_STORAGE_BUCKET=property-images
 JWT_SECRET=your_very_long_random_secret_key_here
 JWT_EXPIRES_IN=7d
 ADMIN_EMAIL=admin@bajrangrealty.com
 ADMIN_PASSWORD=Admin@12345
 MAX_FILE_SIZE=5242880
-UPLOAD_PATH=./uploads/properties
 CLIENT_URL=http://localhost:3000
 ```
 
-> 💡 **MongoDB Atlas users**: Replace `MONGO_URI` with your Atlas connection string:  
-> `mongodb+srv://<user>:<password>@cluster0.xxxxx.mongodb.net/bajrang_realty`
+> ⚠️ **`SUPABASE_SERVICE_ROLE_KEY` is a secret** — it bypasses Row Level
+> Security. It's only ever used server-side (in `utils/storage.js`) and must
+> never be sent to the browser or committed to Git.
 
 ---
 
-### Step 5 — Seed the Admin User
+### Step 6 — Seed the Admin User
 
 This creates the first admin account in your database:
 
@@ -126,7 +147,7 @@ Expected output:
 
 ---
 
-### Step 6 — Start the Server
+### Step 7 — Start the Server
 
 **Development** (with auto-restart on file changes):
 ```bash
@@ -140,65 +161,13 @@ npm start
 
 Expected output:
 ```
-✅ MongoDB Connected: localhost
+✅ Supabase PostgreSQL connected: 2026-07-26T...
 🏠 ================================
    BAJRANG REALTY API SERVER
 🏠 ================================
 ✅ Server running on port 5000
 🌍 Environment: development
 📡 API Base URL: http://localhost:5000
-```
-
----
-
-## 🔌 Connect Your Frontend
-
-In your `script.js` contact form submission, replace the `setTimeout` with a real API call:
-
-```javascript
-// In your existing contactForm submit handler — replace the setTimeout with:
-const contactForm = document.getElementById('contactForm');
-
-contactForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  
-  const submitButton = contactForm.querySelector('button[type="submit"]');
-  const buttonText = submitButton.querySelector('span');
-  buttonText.textContent = 'Sending...';
-  submitButton.disabled = true;
-
-  try {
-    const response = await fetch('http://localhost:5000/api/enquiries', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: contactForm.querySelector('[name="name"]').value,
-        email: contactForm.querySelector('[name="email"]').value,
-        phone: contactForm.querySelector('[name="phone"]').value,
-        message: contactForm.querySelector('[name="message"]').value,
-      }),
-    });
-
-    const data = await response.json();
-
-    if (data.success) {
-      buttonText.textContent = '✓ Enquiry Sent Successfully!';
-      submitButton.style.background = 'linear-gradient(135deg, #48BB78 0%, #38A169 100%)';
-      setTimeout(() => {
-        contactForm.reset();
-        buttonText.textContent = 'Send Enquiry';
-        submitButton.disabled = false;
-        submitButton.style.background = '';
-      }, 3000);
-    } else {
-      buttonText.textContent = 'Failed. Try again.';
-      submitButton.disabled = false;
-    }
-  } catch (err) {
-    buttonText.textContent = 'Network error. Try again.';
-    submitButton.disabled = false;
-  }
-});
 ```
 
 ---
@@ -236,10 +205,12 @@ contactForm.addEventListener('submit', async (e) => {
 ?city=Noida                Filter by city
 ?isFeatured=true           Only featured listings
 ?minPrice=50&maxPrice=200  Price range (in Lakh)
-?search=noida+sector+62    Full text search
+?search=noida+sector+62    Full text search (Postgres tsvector/GIN)
 ?sort=price_asc            price_asc | price_desc | popular
 ?page=1&limit=12           Pagination
 ```
+
+`:id` values are UUIDs (e.g. `3fa85f64-5717-4562-b3fc-2c963f66afa6`).
 
 ---
 
@@ -255,94 +226,55 @@ contactForm.addEventListener('submit', async (e) => {
 
 ---
 
-## 🧪 Postman Testing Examples
-
-### 1. Admin Login
-```
-POST http://localhost:5000/api/admin/login
-Content-Type: application/json
-
-{
-  "email": "admin@bajrangrealty.com",
-  "password": "Admin@12345"
-}
-```
-**Response:** Copy the `token` value — you'll need it for all Private routes.
-
----
-
-### 2. Submit Contact Enquiry (Public)
-```
-POST http://localhost:5000/api/enquiries
-Content-Type: application/json
-
-{
-  "name": "Rahul Sharma",
-  "email": "rahul@example.com",
-  "phone": "+91 98765 43210",
-  "message": "I am interested in 2BHK apartments in Sector 62, Noida."
-}
-```
-
----
-
-### 3. Create a Property (Admin — use form-data in Postman)
-```
-POST http://localhost:5000/api/properties
-Authorization: Bearer <your_token_here>
-Content-Type: multipart/form-data
-
-Fields:
-  title        = "Luxurious 3BHK in Sector 62, Noida"
-  description  = "A stunning 3BHK apartment with modern amenities in the heart of Noida..."
-  category     = "apartment"
-  listingType  = "buy"
-  status       = "ready-to-move"
-  isFeatured   = "true"
-  location     = {"address":"Sector 62","city":"Noida","state":"Uttar Pradesh","pincode":"201309"}
-  price        = {"amount":85,"currency":"₹","unit":"Lakh","label":"onwards"}
-  features     = {"bedrooms":3,"bathrooms":2,"area":1450,"areaUnit":"sq ft","parking":true,"furnished":"Semi-Furnished"}
-  amenities    = ["Swimming Pool","Gym","24/7 Security","Power Backup","Lift"]
-  images       = [attach image files here]
-```
-> In Postman: Select **Body → form-data**, set `images` key type to **File**, and attach up to 10 images.
-
----
-
-### 4. Get All Properties with Filters (Public)
-```
-GET http://localhost:5000/api/properties?category=apartment&city=Noida&minPrice=50&maxPrice=150&page=1&limit=6
-```
-
----
-
-### 5. Update Enquiry Status (Admin)
-```
-PATCH http://localhost:5000/api/enquiries/<enquiry_id>
-Authorization: Bearer <your_token_here>
-Content-Type: application/json
-
-{
-  "status": "contacted",
-  "adminNotes": "Called Rahul at 3pm, interested in Sector 62 property. Follow up next week."
-}
-```
-
----
-
 ## 📦 npm Packages Used
 
-| Package             | Purpose                              |
-|---------------------|--------------------------------------|
-| `express`           | Web framework                        |
-| `mongoose`          | MongoDB ODM (Object Data Modeling)   |
-| `jsonwebtoken`      | JWT token generation & verification  |
-| `bcryptjs`          | Password hashing                     |
-| `multer`            | Multipart form / image file uploads  |
-| `cors`              | Cross-Origin Resource Sharing        |
-| `dotenv`            | Load environment variables from .env |
-| `express-validator` | Input validation & sanitization      |
-| `nodemon`           | Auto-restart server in development   |
+| Package                | Purpose                                  |
+|-------------------------|-------------------------------------------|
+| `express`               | Web framework                              |
+| `pg`                    | PostgreSQL client (Supabase database)      |
+| `@supabase/supabase-js` | Supabase Storage client                    |
+| `jsonwebtoken`          | JWT token generation & verification        |
+| `bcryptjs`              | Password hashing                           |
+| `multer`                | Multipart form / image upload (in-memory)  |
+| `cors`                  | Cross-Origin Resource Sharing              |
+| `dotenv`                | Load environment variables from .env       |
+| `express-validator`     | Input validation & sanitization            |
+| `nodemon`               | Auto-restart server in development         |
+
+---
+
+## 🗄️ Database (Supabase PostgreSQL)
+
+See [`supabase/migrations/20260726151500_init_postgres_schema.sql`](supabase/migrations/20260726151500_init_postgres_schema.sql)
+for the full schema. Summary:
+
+- **admins** — staff accounts (`role` is `admin` or `superadmin`). There is no
+  separate end-user table — public visitors submit enquiries anonymously.
+- **properties** — one row per listing; `location`/`price`/`features` from the
+  old Mongo schema are flattened into typed columns with `CHECK` constraints;
+  full-text search uses a generated `tsvector` column + GIN index.
+- **property_images** — normalized out of the old embedded array, with a
+  foreign key to `properties` (`on delete cascade`) and a unique partial index
+  ensuring at most one primary image per property.
+- **enquiries** — public contact-form submissions, with an optional foreign
+  key to the property being asked about (`on delete set null`).
+
+All four tables have Row Level Security **enabled with no policies** — the
+Express API connects with a privileged role via `DATABASE_URL`/`DIRECT_URL`
+and always bypasses RLS, so this only blocks Supabase's public
+anon/authenticated REST API from touching this data directly (nothing in
+this project talks to Supabase from the browser).
+
+---
+
+## 🖼️ Image Uploads (Supabase Storage)
+
+Property images are uploaded to the **`property-images`** Storage bucket
+(public, so listing photos can be displayed with a plain URL) at
+`properties/<generated-filename>`. `middleware/upload.js` uses multer's
+in-memory storage (no disk writes at all), and `utils/storage.js` uploads the
+buffer to Supabase and returns its public URL — this is what makes uploads
+work reliably on Vercel's read-only serverless filesystem.
 
 ---
 
@@ -350,10 +282,10 @@ Content-Type: application/json
 
 - Never commit your `.env` file to Git
 - Use a long, random `JWT_SECRET` in production (min 32 chars)
+- Never expose `SUPABASE_SERVICE_ROLE_KEY` to the client — it bypasses RLS
 - Change the default admin password immediately after setup
 - In production, set `NODE_ENV=production`
 - Consider adding rate limiting (`express-rate-limit`) before going live
-- For production image storage, use AWS S3 or Cloudinary instead of local disk
 
 ---
 
@@ -361,27 +293,11 @@ Content-Type: application/json
 
 This project deploys to Vercel as a single project: `server.js` is exposed as a
 serverless function via `api/index.js`, and `vercel.json` rewrites every
-request (API routes, the `public/` frontend, and `/uploads/*`) to that
-function — so the whole site now lives on one origin instead of the old
-split (Firebase Hosting for the frontend + a separately hosted Express API).
+request (API routes and the `public/` frontend) to that function — the whole
+site lives on one origin.
 
-- [ ] Set `NODE_ENV=production`, `MONGO_URI`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `MAX_FILE_SIZE`, `UPLOAD_PATH`, `CLIENT_URL` as Vercel Project → Environment Variables (copy from `.env.example`)
-- [ ] Use MongoDB Atlas (cloud) — Vercel functions can't reach a `localhost` MongoDB
+- [ ] Run the SQL migration against your Supabase project (Step 4 above)
+- [ ] Set `NODE_ENV=production`, `DATABASE_URL`, `DIRECT_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `MAX_FILE_SIZE`, `CLIENT_URL` as Vercel Project → Environment Variables (copy from `.env.example`)
 - [ ] Set a strong, unique `JWT_SECRET`
-- [ ] Update `CLIENT_URL` if the site is ever split across domains again (same-origin deployments don't need it)
 - [ ] Run `vercel` (or connect the Git repo in the Vercel dashboard) to deploy — no build step is required
-- [ ] Seed the first admin against your production database: `MONGO_URI=<atlas-uri> node utils/seedAdmin.js`
-
-### ⚠️ Property image uploads on Vercel
-
-Vercel's serverless functions run on a **read-only filesystem** except for
-`/tmp`, which is writable but **wiped after every cold start and not shared
-across function instances**. The existing `multer` disk-storage upload code
-still runs (it now writes to `/tmp` on Vercel instead of throwing), so
-create/update-property requests won't crash — but uploaded images are **not
-durable** in production: they can disappear at any time and won't be
-consistently served back.
-
-**This must be migrated later** to persistent object storage — Supabase
-Storage or Cloudinary are the two reasonable options — before uploads can be
-relied on in production. That migration is intentionally out of scope here.
+- [ ] Seed the first admin against your production database: `node utils/seedAdmin.js` (with production env vars loaded)
