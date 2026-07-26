@@ -1,0 +1,269 @@
+{
+  "info": {
+    "name": "Bajrang Realty API",
+    "description": "Complete API collection for Bajrang Realty backend",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:5000", "type": "string" },
+    { "key": "token", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "🔐 Admin Auth",
+      "item": [
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.token) pm.collectionVariables.set('token', res.token);",
+                  "pm.test('Login successful', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@bajrangrealty.com\",\n  \"password\": \"Admin@12345\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/admin/login", "host": ["{{base_url}}"], "path": ["api", "admin", "login"] }
+          }
+        },
+        {
+          "name": "Get My Profile",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{base_url}}/api/admin/me", "host": ["{{base_url}}"], "path": ["api", "admin", "me"] }
+          }
+        },
+        {
+          "name": "Change Password",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"Admin@12345\",\n  \"newPassword\": \"NewAdmin@6789\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/admin/change-password", "host": ["{{base_url}}"], "path": ["api", "admin", "change-password"] }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{base_url}}/api/admin/logout", "host": ["{{base_url}}"], "path": ["api", "admin", "logout"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "📩 Enquiries",
+      "item": [
+        {
+          "name": "Submit Enquiry (Public)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Rahul Sharma\",\n  \"email\": \"rahul@example.com\",\n  \"phone\": \"+91 98765 43210\",\n  \"message\": \"I am interested in 2BHK apartments in Sector 62, Noida. Please share available options.\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/enquiries", "host": ["{{base_url}}"], "path": ["api", "enquiries"] }
+          }
+        },
+        {
+          "name": "Submit Enquiry for Specific Property",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Priya Verma\",\n  \"email\": \"priya@example.com\",\n  \"phone\": \"9876512345\",\n  \"message\": \"I am interested in this property. Please contact me.\",\n  \"propertyTitle\": \"Luxurious 3BHK in Sector 62\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/enquiries", "host": ["{{base_url}}"], "path": ["api", "enquiries"] }
+          }
+        },
+        {
+          "name": "Get All Enquiries (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/enquiries?page=1&limit=10&status=new",
+              "host": ["{{base_url}}"],
+              "path": ["api", "enquiries"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" },
+                { "key": "status", "value": "new" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Single Enquiry (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{base_url}}/api/enquiries/ENQUIRY_ID_HERE", "host": ["{{base_url}}"], "path": ["api", "enquiries", "ENQUIRY_ID_HERE"] }
+          }
+        },
+        {
+          "name": "Update Enquiry Status (Admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"contacted\",\n  \"adminNotes\": \"Called the client. Interested in 3BHK. Follow up on Friday.\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/api/enquiries/ENQUIRY_ID_HERE", "host": ["{{base_url}}"], "path": ["api", "enquiries", "ENQUIRY_ID_HERE"] }
+          }
+        },
+        {
+          "name": "Delete Enquiry (Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{base_url}}/api/enquiries/ENQUIRY_ID_HERE", "host": ["{{base_url}}"], "path": ["api", "enquiries", "ENQUIRY_ID_HERE"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "🏠 Properties",
+      "item": [
+        {
+          "name": "Get All Properties (Public)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/properties?page=1&limit=12",
+              "host": ["{{base_url}}"],
+              "path": ["api", "properties"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "12" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Properties - Filtered",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/properties?category=apartment&city=Noida&minPrice=50&maxPrice=200&sort=price_asc",
+              "host": ["{{base_url}}"],
+              "path": ["api", "properties"],
+              "query": [
+                { "key": "category", "value": "apartment" },
+                { "key": "city", "value": "Noida" },
+                { "key": "minPrice", "value": "50" },
+                { "key": "maxPrice", "value": "200" },
+                { "key": "sort", "value": "price_asc" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Featured Properties (Public)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{base_url}}/api/properties/featured", "host": ["{{base_url}}"], "path": ["api", "properties", "featured"] }
+          }
+        },
+        {
+          "name": "Get Single Property (Public)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{base_url}}/api/properties/PROPERTY_ID_HERE", "host": ["{{base_url}}"], "path": ["api", "properties", "PROPERTY_ID_HERE"] }
+          }
+        },
+        {
+          "name": "Create Property (Admin - form-data)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "title", "value": "Luxurious 3BHK in Sector 62, Noida", "type": "text" },
+                { "key": "description", "value": "A stunning 3BHK apartment with modern amenities in the heart of Noida. Close to metro station and all major facilities.", "type": "text" },
+                { "key": "category", "value": "apartment", "type": "text" },
+                { "key": "listingType", "value": "buy", "type": "text" },
+                { "key": "status", "value": "ready-to-move", "type": "text" },
+                { "key": "isFeatured", "value": "true", "type": "text" },
+                { "key": "location", "value": "{\"address\":\"Sector 62, Noida\",\"city\":\"Noida\",\"state\":\"Uttar Pradesh\",\"pincode\":\"201309\"}", "type": "text" },
+                { "key": "price", "value": "{\"amount\":85,\"currency\":\"₹\",\"unit\":\"Lakh\",\"label\":\"onwards\"}", "type": "text" },
+                { "key": "features", "value": "{\"bedrooms\":3,\"bathrooms\":2,\"area\":1450,\"areaUnit\":\"sq ft\",\"parking\":true,\"furnished\":\"Semi-Furnished\"}", "type": "text" },
+                { "key": "amenities", "value": "[\"Swimming Pool\",\"Gym\",\"24/7 Security\",\"Power Backup\",\"Lift\"]", "type": "text" },
+                { "key": "images", "type": "file", "src": [] }
+              ]
+            },
+            "url": { "raw": "{{base_url}}/api/properties", "host": ["{{base_url}}"], "path": ["api", "properties"] }
+          }
+        },
+        {
+          "name": "Update Property (Admin)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "title", "value": "Updated: Luxurious 3BHK in Sector 62", "type": "text" },
+                { "key": "isFeatured", "value": "false", "type": "text" }
+              ]
+            },
+            "url": { "raw": "{{base_url}}/api/properties/PROPERTY_ID_HERE", "host": ["{{base_url}}"], "path": ["api", "properties", "PROPERTY_ID_HERE"] }
+          }
+        },
+        {
+          "name": "Toggle Property Active/Inactive (Admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{base_url}}/api/properties/PROPERTY_ID_HERE/toggle", "host": ["{{base_url}}"], "path": ["api", "properties", "PROPERTY_ID_HERE", "toggle"] }
+          }
+        },
+        {
+          "name": "Delete Property (Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": { "raw": "{{base_url}}/api/properties/PROPERTY_ID_HERE", "host": ["{{base_url}}"], "path": ["api", "properties", "PROPERTY_ID_HERE"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "✅ Health Check",
+      "item": [
+        {
+          "name": "API Root",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{base_url}}/", "host": ["{{base_url}}"], "path": [""] }
+          }
+        }
+      ]
+    }
+  ]
+}
